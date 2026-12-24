@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Fullscreen black TV theme; the app draws all UI programmatically -->
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:colorPrimary">#E50914</item>
+        <item name="android:colorAccent">#FFD166</item>
+    </style>
+</resources>

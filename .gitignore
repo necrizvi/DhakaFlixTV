@@ -1,0 +1,10 @@
+# Local build configuration — never commit credentials
+gradle.properties
+local.properties
+*.jks
+*.keystore.tmp
+
+# Build outputs (app/build is already IDE-ignored; keep root clean too)
+build/
+.gradle/
+.kotlin/
