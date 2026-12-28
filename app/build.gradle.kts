@@ -11,8 +11,8 @@ android {
         applicationId = "com.dhakaflix.tv"
         minSdk = 21
         targetSdk = 34
-        versionCode = 32
-        versionName = "1.15.7"
+        versionCode = 34
+        versionName = "1.20.14"
         ndk {
             // ARM only: real Android TV boxes + ARM-translation PC players.
             // Halves the APK (libvlc .so files dominate the size).
