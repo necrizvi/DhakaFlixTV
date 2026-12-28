@@ -30,10 +30,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * Directory browser: breadcrumb + toolbar (Sort / Filter / Refresh) +
- * list (plain directories) or poster grid (movie folders).
+ * 5-column MovieLinkBD poster grid +, when the open folder contains playable
+ * video files, an activity_detail.xml-style dark header (big 2:3 poster,
+ * title, metadata pills, red Play Now / dark Favorite, item_stream rows).
  */
 class BrowserScreen(context: Context) : FrameLayout(context) {
 
@@ -62,6 +65,15 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
     private val filterApply = TextView(context)
     private val recycler = RecyclerView(context)
     private val status = TextView(context)
+    // MovieLinkBD activity_detail.xml-style header: big poster left, title /
+    // metadata pills / Play Now / Favorite + stream rows right
+    private val detailPanel = LinearLayout(context)
+    private val detailPoster = PosterView(context)
+    private val detailTitle = TextView(context)
+    private val detailMeta = LinearLayout(context)
+    private val detailPlay = TextView(context)
+    private val detailFav = TextView(context)
+    private val detailStreams = RecyclerView(context)
 
     /** Focus position to restore on the next setListing (Back navigation). */
     var pendingFocusPos: Int? = null
@@ -71,15 +83,17 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
     var filterText: String = ""
     var favOnly: Boolean = false
     private var gridMode = false
+    /** true when the open folder contains playable video files (detail mode). */
+    private var detailMode = false
     private val posterLoader = PosterLoader(context)
     private val gridAdapter = MediaCardAdapter(context, posterLoader)
     private val clickScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var resolving = false
 
-    init {        setBackgroundColor(Color.parseColor("#0E1116"))
+    init {        setBackgroundColor(Color.parseColor(Ui.BG))
 
         breadcrumb.textSize = 20f
-        breadcrumb.setTextColor(Color.parseColor("#9AA3AF"))
+        breadcrumb.setTextColor(Color.parseColor(Ui.TEXT_DIM))
         breadcrumb.maxLines = 1
         breadcrumb.ellipsize = null
 
@@ -87,7 +101,7 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
             this.text = text
             textSize = 17f
             setTextColor(Ui.pillTextColors())
-            background = Ui.pillBackground(context)   // dark pill rest, amber focus glow
+            background = Ui.pillBackground(context)   // dark pill rest, crimson focus ring
             isFocusable = true
             isClickable = true
             setPadding(Ui.dpI(context, 16), Ui.dpI(context, 8), Ui.dpI(context, 16), Ui.dpI(context, 8))
@@ -121,7 +135,7 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         Ui.scaleOnFocus(settingsBtn, 1.05f)
 
         // unified pill styling for the whole toolbar — the exact same look as
-        // backBtn (toolBtn): dark pill rest, amber D-pad focus glow, hover
+        // backBtn (toolBtn): dark pill rest, crimson D-pad focus ring, 1.05x
         // scale. Without this, Sort/Search/Favorites/Refresh/Settings were
         // plain unstyled TextViews the D-pad could not even reach.
         for (b in listOf(sortBtn, filterBtn, favBtn, refreshBtn, settingsBtn)) {
@@ -163,10 +177,10 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         filterRow.visibility = GONE
         filterEdit.hint = "Filter in this folder"
         filterEdit.textSize = 18f
-        filterEdit.setTextColor(Color.WHITE)
-        filterEdit.setHintTextColor(Color.parseColor("#9AA3AF"))
+        filterEdit.setTextColor(Color.parseColor(Ui.TEXT))
+        filterEdit.setHintTextColor(Color.parseColor(Ui.TEXT_DIM))
         filterEdit.isSingleLine = true
-        filterEdit.background = Ui.focusBackground(context, 6)
+        filterEdit.background = Ui.panelBackground(context, 6)
         // filter/search row: a proper child of the header column (never overlaps
         // the grid); input gets weight 1f beside Close, 16 dp horizontal padding
         filterEdit.setPadding(Ui.dpI(context, 16), Ui.dpI(context, 8), Ui.dpI(context, 16), Ui.dpI(context, 8))
@@ -181,14 +195,14 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         })
         // TV remote: OK on a focused EditText should open the system keyboard
         filterEdit.setOnFocusChangeListener { v, focused ->
-            v.background = if (focused) Ui.focusBackground(context, 6) else Ui.focusBackground(context, 6)
+            v.background = if (focused) Ui.focusBackground(context, 6) else Ui.panelBackground(context, 6)
             if (focused) showKeyboard()
         }
         filterEdit.setOnClickListener { showKeyboard() }
         filterApply.text = "Close"
         filterApply.textSize = 18f
-        filterApply.setTextColor(Color.WHITE)
-        filterApply.background = Ui.focusBackground(context)
+        filterApply.setTextColor(Ui.pillTextColors())
+        filterApply.background = Ui.pillBackground(context)
         filterApply.isFocusable = true
         filterApply.isClickable = true
         val fp = Ui.dpI(context, 8)
@@ -203,14 +217,17 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         recycler.layoutManager = LinearLayoutManager(context)
 
         status.textSize = 20f
-        status.setTextColor(Color.parseColor("#9AA3AF"))
+        status.setTextColor(Color.parseColor(Ui.TEXT_DIM))
         status.gravity = Gravity.CENTER
+
+        buildDetailPanel(context)
 
         // STRICT vertical stack (a Column, not overlapping FrameLayout children):
         //   1) top navigation row (Back + breadcrumb + Settings)
         //   2) action toolbar row (Sort/Search/Favorites/Refresh/Clear Cache)
         //   3) expandable search row (hidden until Search is clicked)
-        //   4) the 5-column grid, height 0dp + weight 1 → never covers the header
+        //   4) MovieLinkBD detail header (only when the folder has videos)
+        //   5) the 5-column grid, height 0dp + weight 1 → never covers the header
         val headerColumn = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(Ui.dpI(context, 16), Ui.dpI(context, 16), Ui.dpI(context, 16), 0)
@@ -233,6 +250,11 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             addView(headerColumn, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            addView(detailPanel, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                topMargin = Ui.dpI(context, 12)
+                leftMargin = Ui.dpI(context, 16)
+                rightMargin = Ui.dpI(context, 16)
+            })
             addView(contentFrame, LinearLayout.LayoutParams(
                 LayoutParams.MATCH_PARENT, 0, 1f).apply {
                 topMargin = Ui.dpI(context, 16)
@@ -270,6 +292,254 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.showSoftInput(filterEdit, InputMethodManager.SHOW_IMPLICIT)
     }
+
+    // ------------------------------------------------- detail panel (MLBD)
+
+    /** Stream-row model for the detail view (item_stream.xml style). */
+    private data class StreamRow(val entry: Entry, val label: String, val size: String, val format: String)
+
+    private val streamAdapter = StreamAdapter()
+
+    /** MovieLinkBD detail header: dark #141821 panel, 2:3 poster left, title +
+     *  metadata pills + Play Now (red) + Favorite (dark) right, then the
+     *  playable video files as item_stream rows below. */
+    private fun buildDetailPanel(c: Context) {
+        detailPanel.orientation = LinearLayout.VERTICAL
+        detailPanel.background = Ui.panelBackground(c, 14)
+        val pad = Ui.dpI(c, 16)
+        detailPanel.setPadding(pad, pad, pad, pad)
+        detailPanel.visibility = GONE
+
+        val head = LinearLayout(c).apply { orientation = LinearLayout.HORIZONTAL }
+        // left: 2:3 poster card with hairline border
+        val posterFrame = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            background = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = Ui.dpI(c, 10).toFloat()
+                setColor(Color.parseColor(Ui.SURFACE_FOCUS))
+                setStroke(Ui.dpI(c, 1), Color.parseColor(Ui.HAIRLINE))
+            }
+            clipToOutline = true
+        }
+        detailPoster.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+        posterFrame.addView(detailPoster, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        head.addView(posterFrame, LinearLayout.LayoutParams(
+            Ui.dpI(c, 150), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = Ui.dpI(c, 20)
+        })
+        // right column
+        val right = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
+        detailTitle.textSize = 24f
+        detailTitle.setTextColor(Color.parseColor(Ui.TEXT))
+        detailTitle.setTypeface(detailTitle.typeface, android.graphics.Typeface.BOLD)
+        detailTitle.maxLines = 2
+        detailTitle.ellipsize = android.text.TextUtils.TruncateAt.END
+        right.addView(detailTitle, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        // metadata pills row
+        detailMeta.orientation = LinearLayout.HORIZONTAL
+        detailMeta.setPadding(0, Ui.dpI(c, 10), 0, Ui.dpI(c, 4))
+        right.addView(detailMeta, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        // actions row: Play Now (red primary) + Favorite (dark secondary)
+        val actions = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, Ui.dpI(c, 10), 0, 0)
+        }
+        fun actionBtn(tv: TextView) {
+            tv.textSize = 17f
+            tv.isFocusable = true
+            tv.isClickable = true
+            val p = Ui.dpI(c, 20)
+            tv.setPadding(p, Ui.dpI(c, 10), p, Ui.dpI(c, 10))
+            Ui.scaleOnFocus(tv, 1.05f)
+        }
+        actionBtn(detailPlay)
+        detailPlay.setTextColor(Color.parseColor(Ui.TEXT))
+        detailPlay.background = Ui.redButtonBackground(c)
+        detailPlay.setOnClickListener { playFirstVideo() }
+        actions.addView(detailPlay, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = Ui.dpI(c, 12)
+        })
+        actionBtn(detailFav)
+        detailFav.setTextColor(Ui.pillTextColors())
+        detailFav.background = Ui.pillBackground(c)
+        detailFav.setOnClickListener {
+            val now = Library.toggleFavorite(listing.url)
+            styleFavButton(now)
+        }
+        actions.addView(detailFav)
+        right.addView(actions, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        head.addView(right, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        detailPanel.addView(head, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        // stream rows header
+        detailPanel.addView(TextView(c).apply {
+            text = "Files"
+            textSize = 16f
+            setTextColor(Color.parseColor(Ui.TEXT))
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, Ui.dpI(c, 16), 0, Ui.dpI(c, 6))
+        })
+        detailStreams.layoutManager = LinearLayoutManager(c)
+        detailStreams.adapter = streamAdapter
+        detailStreams.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        detailPanel.addView(detailStreams, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun styleFavButton(fav: Boolean) {
+        detailFav.text = if (fav) "★ In Favorites" else "☆ Add Favorite"
+    }
+
+    private fun playFirstVideo() {
+        val videos = Parsers.videosIn(listing.entries)
+        if (videos.isNotEmpty()) {
+            host?.playVideo(videos[0].url, listing.url, videos[0].name)
+        }
+    }
+
+    private fun metaPill(text: String): TextView = TextView(context).apply {
+        this.text = text
+        textSize = 13f
+        setTextColor(Color.parseColor(Ui.GOLD))
+        background = Ui.badgeBackground(context)
+        val p = Ui.dpI(context, 8)
+        setPadding(p, Ui.dpI(context, 3), p, Ui.dpI(context, 3))
+        layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            rightMargin = Ui.dpI(context, 8)
+        }
+    }
+
+    private fun humanize(bytes: Long?): String {
+        val b = bytes ?: return ""
+        if (b <= 0) return ""
+        val kb = b / 1024.0
+        val mb = kb / 1024.0
+        val gb = mb / 1024.0
+        return when {
+            gb >= 1.0 -> String.format(Locale.US, "%.1f GB", gb)
+            mb >= 1.0 -> String.format(Locale.US, "%.0f MB", mb)
+            else -> String.format(Locale.US, "%.0f KB", kb)
+        }
+    }
+
+    /** Populate / hide the detail header for the given listing. */
+    private fun updateDetailPanel(l: Listing, breadcrumb: String) {
+        val videos = Parsers.videosIn(l.entries)
+        detailMode = videos.isNotEmpty()
+        if (!detailMode) {
+            detailPanel.visibility = GONE
+            return
+        }
+        detailPanel.visibility = VISIBLE
+        // title: last breadcrumb segment
+        detailTitle.text = breadcrumb.split('›').lastOrNull()?.trim()?.ifEmpty { "Folder" } ?: "Folder"
+        // metadata pills: file count, total size, server
+        detailMeta.removeAllViews()
+        detailMeta.addView(metaPill("${videos.size} video${if (videos.size == 1) "" else "s"}"))
+        val total = videos.sumOf { it.sizeBytes ?: 0L }
+        if (total > 0) detailMeta.addView(metaPill(humanize(total)))
+        try {
+            val hostStr = l.url.toHttpUrlOrNull()?.host
+            if (!hostStr.isNullOrEmpty()) detailMeta.addView(metaPill(hostStr))
+        } catch (_: Throwable) {
+        }
+        styleFavButton(Library.isFavorite(l.url))
+        detailPlay.text = if (videos.size == 1) "▶  Play Now" else "▶  Play First"
+        // poster: fetch the folder's direct artwork
+        detailPoster.setImageDrawable(null)
+        posterLoader.load(l.url, detailPoster, null)
+        // stream rows
+        streamAdapter.rows = videos.map { v ->
+            val ext = v.name.substringAfterLast('.', "").uppercase(Locale.US)
+            StreamRow(v, v.name, humanize(v.sizeBytes), ext.ifEmpty { "FILE" })
+        }
+        streamAdapter.notifyDataSetChanged()
+    }
+
+    /** item_stream.xml-style row: dark #141821 card, hairline border, red
+     *  focus ring, format badge, size + play icon. Click = play. */
+    private inner class StreamAdapter : RecyclerView.Adapter<StreamAdapter.VH>() {
+        var rows: List<StreamRow> = emptyList()
+
+        inner class VH(val row: LinearLayout) : RecyclerView.ViewHolder(row)
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val row = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = Ui.cardBackground(context, 8)
+                isFocusable = true
+                isClickable = true
+                val p = Ui.dpI(context, 14)
+                setPadding(p, Ui.dpI(context, 12), p, Ui.dpI(context, 12))
+                Ui.scaleOnFocus(this, 1.05f)
+                layoutParams = RecyclerView.LayoutParams(
+                    RecyclerView.LayoutParams.MATCH_PARENT, RecyclerView.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = Ui.dpI(context, 6)
+                }
+            }
+            return VH(row)
+        }
+
+        override fun getItemCount() = rows.size
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            val r = rows[position]
+            val row = holder.row
+            row.removeAllViews()
+            // play glyph
+            row.addView(TextView(context).apply {
+                text = "▶"
+                textSize = 16f
+                setTextColor(Color.parseColor(Ui.RED))
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    rightMargin = Ui.dpI(context, 12)
+                }
+            })
+            // title + size column
+            val col = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+            col.addView(TextView(context).apply {
+                text = r.label
+                textSize = 15f
+                setTextColor(Color.parseColor(Ui.TEXT))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            if (r.size.isNotEmpty()) {
+                col.addView(TextView(context).apply {
+                    text = r.size
+                    textSize = 12f
+                    setTextColor(Color.parseColor(Ui.TEXT_DIM))
+                })
+            }
+            row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            // format badge
+            row.addView(TextView(context).apply {
+                text = r.format
+                textSize = 12f
+                setTextColor(Color.parseColor(Ui.GOLD))
+                background = Ui.badgeBackground(context)
+                val p = Ui.dpI(context, 8)
+                setPadding(p, Ui.dpI(context, 3), p, Ui.dpI(context, 3))
+            }, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = Ui.dpI(context, 10)
+            })
+            row.setOnClickListener { host?.playVideo(r.entry.url, listing.url, r.label) }
+        }
+    }
+
 
     // ------------------------------------------------------------ card click
 
@@ -408,6 +678,7 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         listing = l
         breadcrumb.text = breadcrumbText
         layoutModeFor(l)
+        updateDetailPanel(l, breadcrumbText)
         refilter()
         // auto-fetch posters for every subfolder on this page right away —
         // no manual Refresh needed; the bounded pool + cache do the rest
@@ -432,6 +703,11 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
     private fun visibleEntries(): List<Entry> {
         // no "Parent Directory" row anywhere: the Back pill + hardware Back go up
         var list = listing.entries.filter { it.kind != EntryKind.PARENT }
+        // detail mode: video files are already rendered as item_stream rows in
+        // the detail header — the grid below shows folders / other items only
+        if (detailMode) {
+            list = list.filter { it.kind != EntryKind.FILE || !Parsers.isVideo(it.name) }
+        }
         if (!Settings.showNonVideo) {
             list = list.filter { e ->
                 e.kind != EntryKind.FILE || Parsers.isVideo(e.name) || Parsers.isSubtitle(e.name) || Parsers.isImage(e.name)
@@ -457,7 +733,7 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
     /** Map the visible entries onto the unified CardItem grid model.
      *  Strict raw-name rule: the card title is the EXACT name text scraped from
      *  the directory listing link (already URL-decoded by the parser) — years,
-     *  quality tags etc. are shown as-is in the amber badge line, never stripped
+     *  quality tags etc. are shown as-is in the badge line, never stripped
      *  from the title. */
     private fun rebuildItems() {
         gridAdapter.items = visibleEntries().map { e ->
@@ -486,9 +762,15 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         gridAdapter.notifyDataSetChanged()
         val n = visibleEntries().size
         if (n == 0) {
-            status.text = if (filterText.isEmpty()) "Empty folder" else "No matches for \"${filterText}\""
-            status.visibility = VISIBLE
-            recycler.visibility = GONE
+            if (detailMode) {
+                // pure video folder: the detail header holds everything
+                status.visibility = GONE
+                recycler.visibility = GONE
+            } else {
+                status.text = if (filterText.isEmpty()) "Empty folder" else "No matches for \"${filterText}\""
+                status.visibility = VISIBLE
+                recycler.visibility = GONE
+            }
         } else {
             status.visibility = GONE
             recycler.visibility = VISIBLE
