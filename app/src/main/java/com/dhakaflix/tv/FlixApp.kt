@@ -82,7 +82,7 @@ class FlixApp : Application(), ImageLoaderFactory {
                 st.className.startsWith("okhttp3") ||
                 st.className.startsWith("org.jsoup") ||
                 st.className.startsWith("coil") ||
-                st.className.startsWith("org.videolan")
+                st.className.startsWith("androidx.media3")
         }
         val f = interesting ?: throwable.stackTrace.firstOrNull() ?: return "?"
         val cls = f.className.substringAfterLast('.')

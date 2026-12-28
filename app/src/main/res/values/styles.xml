@@ -1,4 +1,3 @@
-<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Fullscreen dark-cinema TV theme (MovieLinkBD design system);
          the app draws all UI programmatically -->
@@ -6,5 +5,13 @@
         <item name="android:windowBackground">@color/mlbd_bg</item>
         <item name="android:colorPrimary">@color/mlbd_red</item>
         <item name="android:colorAccent">@color/mlbd_red</item>
+    </style>
+
+    <!-- Media3 player (MovieLinkTV port): AppCompat theme required by
+         AppCompatActivity, black fullscreen, no action bar -->
+    <style name="PlayerTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="colorAccent">@color/accent_green</item>
     </style>
 </resources>

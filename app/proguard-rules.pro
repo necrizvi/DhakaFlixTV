@@ -1,9 +1,11 @@
 # DhakaFlix TV R8 rules. The app is small; the big risk is JNI/reflection in
 # the bundled players and parsers, so those packages are kept whole.
 
-# LibVLC drives native code through these classes - never strip or rename them
--keep class org.videolan.** { *; }
--dontwarn org.videolan.**
+# Media3/ExoPlayer reflection (track selection, renderers, JNI) - ported
+# from MovieLinkTV's proguard rules when LibVLC was replaced
+-keep class androidx.media3.** { *; }
+-keep interface androidx.media3.** { *; }
+-dontwarn androidx.media3.**
 
 # Jsoup parsing (portal HTML/JSON) and Coil image loading (posters)
 -keep class org.jsoup.** { *; }

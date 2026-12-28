@@ -9,4 +9,9 @@
     <color name="mlbd_text">#F3F5F8</color>          <!-- primary text -->
     <color name="mlbd_text_dim">#9AA4B2</color>      <!-- secondary / metadata text -->
     <color name="mlbd_hairline">#232A38</color>      <!-- dividers / unfocused strokes -->
+    <!-- Player (MovieLinkTV port): OSD colors + focus accents -->
+    <color name="text_primary">#F2F6FB</color>
+    <color name="overlay_scrim">#CC070C15</color>
+    <color name="accent_green">#1FD196</color>
+    <color name="accent_cyan">#37D9EE</color>
 </resources>
