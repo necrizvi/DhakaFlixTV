@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MovieLinkBD (com.mlbd.tv) design tokens for DhakaFlixTV -->
+<resources>
+    <color name="mlbd_bg">#0B0D12</color>            <!-- app background (deep obsidian) -->
+    <color name="mlbd_surface">#141821</color>       <!-- elevated card / pill / dialog surface -->
+    <color name="mlbd_surface_focus">#1C2230</color> <!-- focused / active surface -->
+    <color name="mlbd_red">#E50914</color>           <!-- primary accent + D-pad focus ring -->
+    <color name="mlbd_gold">#F5C518</color>          <!-- badge accent (year / quality) -->
+    <color name="mlbd_text">#F3F5F8</color>          <!-- primary text -->
+    <color name="mlbd_text_dim">#9AA4B2</color>      <!-- secondary / metadata text -->
+    <color name="mlbd_hairline">#232A38</color>      <!-- dividers / unfocused strokes -->
+</resources>
