@@ -1,0 +1,210 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Player: video surface + custom D-pad OSD overlay (MovieLinkTV port) -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000">
+
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/playerView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:keepScreenOn="true"
+        app:surface_type="surface_view"
+        app:use_controller="false"
+        app:resize_mode="fit"
+        xmlns:app="http://schemas.android.com/apk/res-auto" />
+
+    <!-- OSD controls overlay -->
+    <LinearLayout
+        android:id="@+id/osd"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="@color/overlay_scrim"
+        android:orientation="vertical"
+        android:padding="14dp"
+        android:visibility="gone">
+
+        <SeekBar
+            android:id="@+id/seekBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:focusable="false" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/timeNow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnRew"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="12dp"
+                android:background="@drawable/bg_btn"
+                android:text="◀◀ 10s"
+                android:textColor="@color/text_primary"
+                android:focusable="true" />
+
+            <Button
+                android:id="@+id/btnPlay"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_btn"
+                android:text="Play/Pause"
+                android:textColor="@color/text_primary"
+                android:focusable="true" />
+
+            <Button
+                android:id="@+id/btnFwd"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_btn"
+                android:text="10s ▶▶"
+                android:textColor="@color/text_primary"
+                android:focusable="true" />
+
+            <TextView
+                android:id="@+id/timeTotal"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:textColor="@color/text_primary"
+                android:textSize="12sp" />
+
+            <View android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+
+            <Button
+                android:id="@+id/btnAspect"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_btn"
+                android:text="Aspect"
+                android:textColor="@color/text_primary"
+                android:focusable="true" />
+
+            <Button
+                android:id="@+id/btnTracks"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_btn"
+                android:text="Audio/Subs"
+                android:textColor="@color/text_primary"
+                android:focusable="true" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Silent-seek feedback badge: shown briefly on 10s seeks, never touches
+         the OSD footer. Non-focusable so seeking never steals D-pad focus. -->
+    <TextView
+        android:id="@+id/seekBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@color/overlay_scrim"
+        android:padding="10dp"
+        android:text="+10s · 0:00"
+        android:textColor="@color/text_primary"
+        android:textSize="15sp"
+        android:focusable="false"
+        android:clickable="false"
+        android:visibility="gone" />
+
+    <!-- Stream recovery status ("Reconnecting…", "Buffering…").
+         Focus-free overlay so recovery never steals D-pad focus. -->
+    <TextView
+        android:id="@+id/statusOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@color/overlay_scrim"
+        android:padding="16dp"
+        android:text="Stream link expired, refreshing…"
+        android:textColor="@color/text_primary"
+        android:textSize="16sp"
+        android:focusable="false"
+        android:clickable="false"
+        android:visibility="gone" />
+
+    <!-- Fatal / offline state: "Stream timed out" or "No network" with
+         D-pad navigable Retry Now / Exit Player. The activity NEVER closes
+         on its own — recovery keeps retrying in the background. -->
+    <FrameLayout
+        android:id="@+id/fatalOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#CC000000"
+        android:clickable="true"
+        android:focusable="false"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/fatalStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="Stream timed out"
+                android:textColor="@color/text_primary"
+                android:textSize="17sp"
+                android:focusable="false" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="18dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnRetryNow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="12dp"
+                    android:background="@drawable/bg_btn"
+                    android:text="Retry Now"
+                    android:textColor="@color/text_primary"
+                    android:focusable="true" />
+
+                <Button
+                    android:id="@+id/btnExitPlayer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:background="@drawable/bg_btn"
+                    android:text="Exit Player"
+                    android:textColor="@color/text_primary"
+                    android:focusable="true" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
+    <TextView
+        android:id="@+id/osdHint"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@color/overlay_scrim"
+        android:padding="14dp"
+        android:text="OK: controls · ◀▶ / double-tap seek 10s · ▲▼ aspect/tracks · BACK: hide/exit"
+        android:textColor="@color/text_primary"
+        android:textSize="13sp"
+        android:visibility="visible" />
+</FrameLayout>
