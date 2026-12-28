@@ -57,7 +57,7 @@ class MainActivity : Activity() {
         Library.init(this)
 
         root = FrameLayout(this)
-        root.setBackgroundColor(Color.parseColor("#0E1116"))
+        root.setBackgroundColor(Color.parseColor(Ui.BG))
 
         home = HomeScreen(this)
         browser = BrowserScreen(this)
@@ -71,6 +71,11 @@ class MainActivity : Activity() {
 
         home.onOpenCategory = { c -> openDirectory(c.url, c.name) }
         home.onOpenSettings = { showSettings() }
+        home.onOpenPath = { url, title -> openDirectory(url, title) }
+        home.onPlayVideo = { videoUrl, folderUrl, title ->
+            com.dhakaflix.tv.PlayerActivity.start(this@MainActivity, videoUrl, folderUrl, title)
+        }
+        home.onRefresh = { loadHome(force = true) }
         browser.host = object : BrowserScreen.Host {
             override fun openDirectory(url: String) {
                 pushNavFrame()
@@ -140,7 +145,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetTextI18n")
     private fun buildErrorPanel(): FrameLayout {
         val p = FrameLayout(this)
-        p.setBackgroundColor(Color.parseColor("#0E1116"))
+        p.setBackgroundColor(Color.parseColor(Ui.BG))
 
         val col = FrameLayout(this)
         val msg = TextView(this).apply {
