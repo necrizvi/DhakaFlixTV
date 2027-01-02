@@ -4,6 +4,13 @@ local.properties
 *.jks
 *.keystore.tmp
 
+# Real binaries restored by restore-binaries.sh from their tracked .b64
+# mirrors in binaries/ — never commit the decoded artifacts themselves.
+signing/dhakaflix.keystore
+app/src/main/res/drawable/banner.png
+app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+gradle/wrapper/gradle-wrapper.jar
+
 # Build outputs (app/build is already IDE-ignored; keep root clean too)
 build/
 .gradle/

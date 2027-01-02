@@ -11,8 +11,8 @@ android {
         applicationId = "com.dhakaflix.tv"
         minSdk = 21
         targetSdk = 34
-        versionCode = 35
-        versionName = "1.21.0"
+        versionCode = 36
+        versionName = "1.21.1"
         ndk {
             // ARM only: real Android TV boxes + ARM-translation PC players.
             abiFilters += listOf("armeabi-v7a", "arm64-v8a")

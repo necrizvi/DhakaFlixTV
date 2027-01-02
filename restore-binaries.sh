@@ -4,9 +4,11 @@
 #
 # GitHub text-only upload (MCP tools) cannot carry real binary blobs, so the
 # three binaries that are not rebuildable are committed as base64 mirrors
-# ("*.b64") and this script decodes them back into place. The Gradle wrapper
-# jar is NOT mirrored: it is the canonical Gradle 8.9 artifact and is fetched
-# from gradle/gradle v8.9.0 (byte-identical to what the wrapper shipped).
+# under binaries/ ("*.b64" — kept OUTSIDE app/src/main/res/, where stray
+# non-resource files break the Android resource merger) and this script
+# decodes them back into place. The Gradle wrapper jar is NOT mirrored: it is
+# the canonical Gradle 8.9 artifact and is fetched from gradle/gradle v8.9.0
+# (byte-identical to what the wrapper shipped).
 #
 # Run from the repository root:   bash restore-binaries.sh
 #
@@ -15,11 +17,11 @@ set -euo pipefail
 # ---------------------------------------------------------------- .b64 mirrors
 
 mkdir -p signing
-base64 -d signing/dhakaflix.keystore.b64 > signing/dhakaflix.keystore
+base64 -d binaries/dhakaflix.keystore.b64 > signing/dhakaflix.keystore
 mkdir -p app/src/main/res/drawable
-base64 -d app/src/main/res/drawable/banner.png.b64 > app/src/main/res/drawable/banner.png
+base64 -d binaries/banner.png.b64 > app/src/main/res/drawable/banner.png
 mkdir -p app/src/main/res/mipmap-xxxhdpi
-base64 -d app/src/main/res/mipmap-xxxhdpi/ic_launcher.png.b64 > app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
+base64 -d binaries/ic_launcher.png.b64 > app/src/main/res/mipmap-xxxhdpi/ic_launcher.png
 
 # ----------------------------------------------------- gradle wrapper jar (8.9)
 
