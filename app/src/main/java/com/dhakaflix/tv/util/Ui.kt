@@ -31,11 +31,6 @@ object Ui {
     // ----------------------------------------------------------- strokes
     const val HAIRLINE = "#232A38"    // dividers / unfocused strokes
 
-    /** Legacy aliases kept for readability at call sites. */
-    private const val AMBER = GOLD
-    private const val PANEL = SURFACE
-    private const val STROKE = HAIRLINE
-
     /** dp -> pixels, rounded. */
     fun dpI(context: Context, dp: Int): Int =
         (dp * context.resources.displayMetrics.density + 0.5f).toInt()

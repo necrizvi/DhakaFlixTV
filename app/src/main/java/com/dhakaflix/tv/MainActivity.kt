@@ -40,11 +40,14 @@ class MainActivity : Activity() {
 
     private var mode = Mode.HOME
 
-    /** Directory navigation stack: (folderUrl, breadcrumb, focusedPosition). */
-    private data class NavFrame(val url: String, val breadcrumb: String, val focusPos: Int)
+    /** Directory navigation stack: (folderUrl, breadcrumb, focusedPosition, inheritedPoster). */
+    private data class NavFrame(val url: String, val breadcrumb: String, val focusPos: Int,
+                                val inheritedPoster: String?)
     private val navStack = ArrayList<NavFrame>()
     private var currentUrl = ""
     private var currentBreadcrumb = ""
+    /** Inherited parent-series poster used for the CURRENT listing (nullable). */
+    private var currentInheritedPoster: String? = null
     private var homeLoadJob: Job? = null
     /** In-flight folder load: cancelled whenever a new folder is opened. */
     private var dirLoadJob: Job? = null
@@ -78,20 +81,32 @@ class MainActivity : Activity() {
         home.onRefresh = { loadHome(force = true) }
         browser.host = object : BrowserScreen.Host {
             override fun openDirectory(url: String) {
+                // pass the current folder's resolved poster down to the child
+                // page BEFORE pushing the nav frame (season/episode folders
+                // without their own artwork inherit the series poster)
+                val inherited = browser.currentFolderPoster()
                 pushNavFrame()
-                openDirectory(url, browser.breadcrumbText(url))
+                openDirectory(url, browser.breadcrumbText(url), inherited)
             }
 
             override fun openParent(url: String) {
                 popNav()   // going up = restoring the previous frame
             }
 
-            override fun playVideo(videoUrl: String, folderUrl: String, title: String) {
-                com.dhakaflix.tv.PlayerActivity.start(this@MainActivity, videoUrl, folderUrl, title)
+            override fun playVideo(
+                videoUrl: String, folderUrl: String, title: String,
+                playlistUrls: List<String>,
+                playlistTitles: List<String>,
+                index: Int
+            ) {
+                com.dhakaflix.tv.PlayerActivity.start(
+                    this@MainActivity, videoUrl, folderUrl, title,
+                    playlistUrls, playlistTitles, index)
             }
 
             override fun refresh() {
-                loadDirectory(currentUrl, force = true, push = false)
+                loadDirectory(currentUrl, force = true, push = false,
+                    inheritedPoster = currentInheritedPoster)
             }
 
             override fun notifyFocusRestored() {}
@@ -208,6 +223,8 @@ class MainActivity : Activity() {
                 val categories = Repo.loadHome(url)
                 home.categories = categories
                 home.showCategories(categories)
+            } catch (e: CancellationException) {
+                throw e              // superseded by a newer home load — no error panel
             } catch (e: Throwable) {
                 val host = Settings.homeUrl
                 showError(errorMessage(e), host) { loadHome(force) }
@@ -221,18 +238,21 @@ class MainActivity : Activity() {
         else -> "Network error: ${e.javaClass.simpleName}"
     }
 
-    fun openDirectory(url: String, breadcrumb: String) {
+    fun openDirectory(url: String, breadcrumb: String, inheritedPoster: String? = null) {
         currentUrl = url
         currentBreadcrumb = breadcrumb
+        currentInheritedPoster = inheritedPoster
         showView(Mode.BROWSER)
-        loadDirectory(url, force = false, push = false)
+        loadDirectory(url, force = false, push = false, inheritedPoster = inheritedPoster)
     }
 
     private fun pushNavFrame() {
-        navStack.add(NavFrame(currentUrl, currentBreadcrumb, browser.currentFocusPosition()))
+        navStack.add(NavFrame(currentUrl, currentBreadcrumb, browser.currentFocusPosition(),
+            currentInheritedPoster))
     }
 
-    private fun loadDirectory(url: String, force: Boolean, push: Boolean) {
+    private fun loadDirectory(url: String, force: Boolean, push: Boolean,
+                              inheritedPoster: String? = null) {
         // cancel any in-flight folder load first: fast folder clicks must never
         // mix out-of-order responses (an older folder painted over a newer one)
         dirLoadJob?.cancel()
@@ -240,14 +260,15 @@ class MainActivity : Activity() {
         dirLoadJob = scope.launch {
             try {
                 val listing = Repo.loadListing(url, force)
-                browser.setListing(listing, breadcrumbFor(listing))
+                currentInheritedPoster = inheritedPoster
+                browser.setListing(listing, breadcrumbFor(listing), inheritedPoster)
                 currentUrl = url
                 currentBreadcrumb = breadcrumbFor(listing)
             } catch (e: CancellationException) {
                 throw e                    // superseded by a newer folder load
             } catch (e: Throwable) {
                 // zero-cache build: nothing to fall back to, show the error panel
-                showError(errorMessage(e), url) { loadDirectory(url, force, push) }
+                showError(errorMessage(e), url) { loadDirectory(url, force, push, inheritedPoster) }
             }
         }
     }
@@ -270,11 +291,13 @@ class MainActivity : Activity() {
             val frame = navStack.removeAt(navStack.size - 1)
             currentUrl = frame.url
             currentBreadcrumb = frame.breadcrumb
+            currentInheritedPoster = frame.inheritedPoster
             showView(Mode.BROWSER)
             // zero-cache build: refetch the folder from the server, then
             // restore the focus position once the listing is on screen
             browser.pendingFocusPos = frame.focusPos
-            loadDirectory(frame.url, force = false, push = false)
+            loadDirectory(frame.url, force = false, push = false,
+                inheritedPoster = frame.inheritedPoster)
         } else {
             showHome(keepData = true)
         }
@@ -297,15 +320,6 @@ class MainActivity : Activity() {
             mode == Mode.BROWSER -> popNav()
             else -> finish()
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-    }
-
-    override fun onStop() {
-        super.onStop()
-        // zero-cache build: nothing persistent to clean
     }
 
     override fun onDestroy() {

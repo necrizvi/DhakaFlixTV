@@ -65,6 +65,14 @@ object Parsers {
      * grouped under the nearest preceding heading text (fallback "Collection").
      * Links are de-duplicated by absolute URL. Non-directory / junk links
      * (youtube, mailto, "#", relative site chrome) are dropped.
+     *
+     * Selector note: the anchors are matched with plain "a" (NOT an
+     * attribute-filtered anchor selector) on purpose — anchors without an
+     * href are already dropped by [addCandidate], so the behaviour is
+     * identical, and the source stays byte-safe for the text-only GitHub
+     * upload path (which eats bracket-letter sequences inside attribute
+     * selectors). A mangled selector of exactly that kind shipped once and
+     * crashed the app at startup with a Jsoup SelectorParseException.
      */
     fun parseHomePage(html: String, baseUrl: String): List<Category> {
         val doc: Document = Jsoup.parse(html, baseUrl)
@@ -75,12 +83,12 @@ object Parsers {
         for (li in doc.select("li:has(> a.dropdown-toggle)")) {
             val head = li.selectFirst("> a.dropdown-toggle") ?: continue
             val group = head.ownText().trim().ifEmpty { "Categories" }
-            for (a in li.select("ul.dropdown-menu aref]")) {
+            for (a in li.select("ul.dropdown-menu a")) {
                 addCandidate(seen, base, group, a)
             }
         }
         // 2) MOVIE COLLECTION grid: <h7><a> links, plus any other plain anchors
-        for (a in doc.select("h7 aref], .work-grid aref]")) {
+        for (a in doc.select("h7 a, .work-grid a")) {
             addCandidate(seen, base, "Movie Collection", a)
         }
         return seen.values.toList()
@@ -119,7 +127,7 @@ object Parsers {
 
     /** True when the fetched page looks like an h5ai directory (has #fallback table). */
     fun isH5aiPage(html: String): Boolean {
-        val doc = Jsoup.parse(html)
+        val doc: Document = Jsoup.parse(html)
         return doc.selectFirst("#fallback table") != null
     }
 
@@ -187,7 +195,7 @@ object Parsers {
     fun parseSize(text: String): Long? {
         val t = text.trim().replace(",", "")
         if (t.isEmpty()) return null
-        val m = Regex("^([0-9]*\\.?[0-9]+)\\s*([kKmMgGtT]?)([bB]?)$").find(t) ?: return null
+        val m = Regex("^([0-9]*\\.?\\.?[0-9]+)\\s*([kKmMgGtT]?)([bB]?)$").find(t) ?: return null
         val value = m.groupValues[1].toDoubleOrNull() ?: return null
         val unit = when (m.groupValues[2].lowercase(Locale.US)) {
             "" -> 1L
@@ -300,4 +308,63 @@ object Parsers {
 
     fun subtitlesIn(entries: List<Entry>): List<Entry> =
         entries.filter { it.kind == EntryKind.FILE && isSubtitle(it.name) }
+
+    /**
+     * Strict DIRECT-ONLY thumbnail rule (pure form, unit-testable):
+     * inspect only the files inside this exact folder, in directory order —
+     * first `.jpg`/`.jpeg` wins, else the first `.png`. NO recursion into
+     * subfolders. Returns null when the folder has no artwork of its own —
+     * callers may then fall back to the INHERITED parent-series poster.
+     */
+    fun directPosterIn(entries: List<Entry>): String? {
+        val images = entries.filter { it.kind == EntryKind.FILE && isImage(it.name) }
+        images.firstOrNull { val e = extOf(it.name); e == "jpg" || e == "jpeg" }?.let { return it.url }
+        images.firstOrNull { extOf(it.name) == "png" }?.let { return it.url }
+        return null
+    }
+
+    /**
+     * Parent poster inheritance decision (pure form, unit-testable):
+     * a folder's own direct artwork always wins; only when it has none do we
+     * inherit the resolved poster of the parent series folder.
+     */
+    fun effectivePoster(directPoster: String?, inheritedPoster: String?): String? =
+        directPoster ?: inheritedPoster
+
+    /**
+     * Natural (human) ordering for episode playlist: "S01E2" sorts before
+     * "S01E10" and "Episode 2" before "Episode 10", while plain alphabetical
+     * order stays for non-numeric names. h5ai serves plain alphabetical
+     * order, which breaks once episode numbers lose their zero padding.
+     */
+    fun naturalCompare(a: String, b: String): Int {
+        var i = 0; var j = 0
+        while (i < a.length && j < b.length) {
+            val ca = a[i]; val cb = b[j]
+            if (ca.isDigit() && cb.isDigit()) {
+                var ia = i; var jb = j
+                while (ia < a.length && a[ia].isDigit()) ia++
+                while (jb < b.length && b[jb].isDigit()) jb++
+                val na = a.substring(i, ia).trimStart('0')
+                val nb = b.substring(j, jb).trimStart('0')
+                val cmp = na.length.compareTo(nb.length).let {
+                    if (it != 0) it else na.compareTo(nb)
+                }
+                if (cmp != 0) return cmp
+                i = ia; j = jb
+            } else {
+                val cmp = ca.compareTo(cb)
+                if (cmp != 0) return cmp
+                i++; j++
+            }
+        }
+        return (a.length - i).compareTo(b.length - j)
+    }
+
+    /**
+     * The playable playlist of a folder: its video files in NATURAL episode
+     * order (stable relative to the server listing otherwise).
+     */
+    fun videoPlaylist(entries: List<Entry>): List<Entry> =
+        videosIn(entries).sortedWith { a, b -> naturalCompare(a.name, b.name) }
 }

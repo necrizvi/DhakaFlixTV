@@ -27,37 +27,4 @@ object Settings {
     var showNonVideo: Boolean
         get() = prefs.getBoolean("show_non_video", false)
         set(v) = prefs.edit().putBoolean("show_non_video", v).apply()
-
-    // ------------------------------------------------ premium player settings
-    // Persisted so the player comes back exactly as the user left it.
-
-    /** Index into PlayerActivity's EQ preset table; -1 = equalizer off. */
-    var eqPreset: Int
-        get() = prefs.getInt("eq_preset", -1)
-        set(v) = prefs.edit().putInt("eq_preset", v).apply()
-
-    /** Software volume boost in percent: 100 (normal), 150 or 200. */
-    var volBoost: Int
-        get() = prefs.getInt("vol_boost", 100)
-        set(v) = prefs.edit().putInt("vol_boost", v).apply()
-
-    /** Repeat mode: 0 off, 1 repeat current video, 2 loop the folder. */
-    var repeatMode: Int
-        get() = prefs.getInt("repeat_mode", 0)
-        set(v) = prefs.edit().putInt("repeat_mode", v).apply()
-
-    /** Auto-play the next video in the folder when one ends. */
-    var autoNext: Boolean
-        get() = prefs.getBoolean("auto_next", true)
-        set(v) = prefs.edit().putBoolean("auto_next", v).apply()
-
-    /** Remember the playback position per video and resume on reopen. */
-    var resumeEnabled: Boolean
-        get() = prefs.getBoolean("resume_enabled", true)
-        set(v) = prefs.edit().putBoolean("resume_enabled", v).apply()
-
-    /** Subtitle text size index: 0 Small, 1 Normal, 2 Large, 3 Huge. */
-    var subSizeIdx: Int
-        get() = prefs.getInt("sub_size_idx", 1)
-        set(v) = prefs.edit().putInt("sub_size_idx", v).apply()
 }
