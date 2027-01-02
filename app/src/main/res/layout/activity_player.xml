@@ -46,10 +46,20 @@
                 android:textSize="12sp" />
 
             <Button
-                android:id="@+id/btnRew"
+                android:id="@+id/btnPrev"
                 android:layout_width="wrap_content"
                 android:layout_height="40dp"
                 android:layout_marginStart="12dp"
+                android:background="@drawable/bg_btn"
+                android:text="|◀ Prev"
+                android:textColor="@color/text_primary"
+                android:focusable="true" />
+
+            <Button
+                android:id="@+id/btnRew"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
                 android:background="@drawable/bg_btn"
                 android:text="◀◀ 10s"
                 android:textColor="@color/text_primary"
@@ -72,6 +82,16 @@
                 android:layout_marginStart="8dp"
                 android:background="@drawable/bg_btn"
                 android:text="10s ▶▶"
+                android:textColor="@color/text_primary"
+                android:focusable="true" />
+
+            <Button
+                android:id="@+id/btnNext"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginStart="8dp"
+                android:background="@drawable/bg_btn"
+                android:text="Next ▶|"
                 android:textColor="@color/text_primary"
                 android:focusable="true" />
 
@@ -123,7 +143,7 @@
         android:clickable="false"
         android:visibility="gone" />
 
-    <!-- Stream recovery status ("Reconnecting…", "Buffering…").
+    <!-- Stream recovery ("Reconnecting…", "Buffering…").
          Focus-free overlay so recovery never steals D-pad focus. -->
     <TextView
         android:id="@+id/statusOverlay"
@@ -203,7 +223,7 @@
         android:layout_gravity="center"
         android:background="@color/overlay_scrim"
         android:padding="14dp"
-        android:text="OK: controls · ◀▶ / double-tap seek 10s · ▲▼ aspect/tracks · BACK: hide/exit"
+        android:text="OK: controls · ◀▶ / double-tap seek 10s · Prev/Next: episode · MENU: controls · BACK: hide/exit"
         android:textColor="@color/text_primary"
         android:textSize="13sp"
         android:visibility="visible" />

@@ -43,13 +43,15 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   UP/DOWN   — open the OSD when hidden
  *   BACK      — hide the OSD (first press) / exit the player (second press)
  *   Media REW/FF — silent seek ±10s, never opens the OSD
+ *   Media NEXT/PREV — next / previous episode of the folder playlist
+ *   MENU      — toggle the OSD (boxes whose OK key is flaky)
  *
  * Reliability behaviour (unchanged from MovieLinkTV):
  *  - A 12s buffering watchdog treats a stalled stream like a playback error.
  *  - Playback errors enter a bounded recovery ladder (max 3 attempts inside a
  *    20s budget): re-prepare the direct URL at (position − 2s) and resume.
  *  - If the budget expires or the network is down: a D-pad friendly overlay
- *    ("Stream timed out" / "No network") with Retry Now / Exit Player
+ *    ("Stream timed out" / "No internet") with Retry Now / Exit Player
  *    buttons; the connectivity watcher AUTO-RECOVERS the moment the network
  *    returns. The activity itself is never force-closed.
  *
@@ -67,6 +69,9 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_URL = "url"
         private const val EXTRA_FOLDER = "folder"
         private const val EXTRA_TITLE = "title"
+        private const val EXTRA_PLAYLIST_URLS = "playlistUrls"
+        private const val EXTRA_PLAYLIST_TITLES = "playlistTitles"
+        private const val EXTRA_PLAYLIST_INDEX = "playlistIndex"
         private const val SEEK_MS = 10_000L
         private const val OSD_AUTOHIDE_MS = 8_000L
         private const val BADGE_HOLD_MS = 800L   // silent-seek badge auto-fade
@@ -79,11 +84,40 @@ class PlayerActivity : AppCompatActivity() {
         private const val CONNECT_TIMEOUT_MS = 12_000L
         private const val READ_TIMEOUT_MS = 20_000L
 
+        /** Single-video launch (playlist of one, index 0). */
         fun start(activity: android.app.Activity, videoUrl: String, folderUrl: String, title: String) {
+            start(activity, videoUrl, folderUrl, title, listOf(videoUrl), listOf(title), 0)
+        }
+
+        /**
+         * Multi-episode launch: the FULL playlist of the open folder in
+         * natural episode order plus the index of the file the user actually
+         * clicked. The clicked file plays immediately; when it ends the next
+         * episode auto-starts (and MEDIA NEXT/PREV switch episodes anytime).
+         */
+        fun start(
+            activity: android.app.Activity,
+            videoUrl: String,
+            folderUrl: String,
+            title: String,
+            playlistUrls: List<String>,
+            playlistTitles: List<String>,
+            index: Int
+        ) {
             val i = android.content.Intent(activity, PlayerActivity::class.java)
             i.putExtra(EXTRA_URL, videoUrl)
             i.putExtra(EXTRA_FOLDER, folderUrl)
             i.putExtra(EXTRA_TITLE, title)
+            // Full playlist + clicked index: episode switching must survive
+            // the player being rebuilt (process death on 1GB boxes).
+            if (playlistUrls.isNotEmpty()) {
+                i.putStringArrayListExtra(EXTRA_PLAYLIST_URLS, ArrayList(playlistUrls))
+                i.putStringArrayListExtra(EXTRA_PLAYLIST_TITLES,
+                    ArrayList(if (playlistTitles.size == playlistUrls.size) playlistTitles
+                              else playlistUrls.map { u -> u.substringAfterLast('/') }))
+                i.putExtra(EXTRA_PLAYLIST_INDEX,
+                    playlistUrls.indexOf(videoUrl).let { if (it >= 0) it else index.coerceIn(0, playlistUrls.size - 1) })
+            }
             activity.startActivity(i)
         }
     }
@@ -95,6 +129,8 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var timeNow: TextView
     private lateinit var timeTotal: TextView
     private lateinit var btnPlay: Button
+    private lateinit var btnPrev: Button
+    private lateinit var btnNext: Button
     private lateinit var btnAspect: Button
     private lateinit var btnTracks: Button
     private lateinit var osdHint: TextView
@@ -110,6 +146,9 @@ class PlayerActivity : AppCompatActivity() {
 
     private var videoUrl: String = ""
     private var folderUrl: String = ""
+    private var playlistUrls: List<String> = emptyList()
+    private var playlistTitles: List<String> = emptyList()
+    private var playlistIndex: Int = 0
     private var aspectMode = 0            // FIT, FILL, ZOOM
     private var inDoubleTap = false       // multi-tap gesture in progress
 
@@ -175,6 +214,14 @@ class PlayerActivity : AppCompatActivity() {
 
         videoUrl = intent.getStringExtra(EXTRA_URL) ?: ""
         folderUrl = intent.getStringExtra(EXTRA_FOLDER) ?: ""
+        playlistUrls = intent.getStringArrayListExtra(EXTRA_PLAYLIST_URLS) ?: emptyList()
+        playlistTitles = intent.getStringArrayListExtra(EXTRA_PLAYLIST_TITLES) ?: emptyList()
+        playlistIndex = intent.getIntExtra(EXTRA_PLAYLIST_INDEX, 0)
+        if (playlistUrls.isEmpty() && videoUrl.isNotEmpty()) {
+            playlistUrls = listOf(videoUrl)
+            playlistTitles = listOf(intent.getStringExtra(EXTRA_TITLE) ?: videoUrl.substringAfterLast('/'))
+            playlistIndex = 0
+        }
         if (videoUrl.isEmpty()) {
             Toast.makeText(this, "No playable video URL", Toast.LENGTH_LONG).show()
             finish(); return
@@ -186,6 +233,8 @@ class PlayerActivity : AppCompatActivity() {
         timeNow = findViewById(R.id.timeNow)
         timeTotal = findViewById(R.id.timeTotal)
         btnPlay = findViewById(R.id.btnPlay)
+        btnPrev = findViewById(R.id.btnPrev)
+        btnNext = findViewById(R.id.btnNext)
         btnAspect = findViewById(R.id.btnAspect)
         btnTracks = findViewById(R.id.btnTracks)
         osdHint = findViewById(R.id.osdHint)
@@ -275,6 +324,11 @@ class PlayerActivity : AppCompatActivity() {
                         Library.setWatched(videoUrl)
                         Library.clearResume(videoUrl)
                         progressSaved = true
+                        // Multi-episode folder: auto-start the NEXT episode.
+                        if (!playNext()) {
+                            player.seekTo(0)
+                            player.pause()
+                        }
                     }
                     Player.STATE_BUFFERING -> {
                         if (!recoverInFlight) showTransientOverlay("Buffering…")
@@ -297,6 +351,11 @@ class PlayerActivity : AppCompatActivity() {
         btnPlay.setOnClickListener { togglePlay() }
         findViewById<Button>(R.id.btnRew).setOnClickListener { seekBy(-SEEK_MS) }
         findViewById<Button>(R.id.btnFwd).setOnClickListener { seekBy(SEEK_MS) }
+        // visible, D-pad focusable episode switching: Prev/Next jump within
+        // the folder playlist exactly like the remote's media chapter keys
+        btnPrev.setOnClickListener { playPrevious() }
+        btnNext.setOnClickListener { playNext() }
+        updateEpisodeButtons()
         btnAspect.setOnClickListener { cycleAspect() }
         btnTracks.setOnClickListener { showTrackDialog() }
         seekBar.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
@@ -405,6 +464,9 @@ class PlayerActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val ok: Boolean = try {
                 withTimeoutOrNull(NetGuard.LOADING_TIMEOUT_MS) { stepRecovery() } ?: false
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                recoverInFlight = false
+                return@launch          // lifecycle torn down: nothing left to heal
             } catch (_: Exception) { false }
             recoverInFlight = false
             if (isFinishing || !::player.isInitialized) return@launch
@@ -487,6 +549,62 @@ class PlayerActivity : AppCompatActivity() {
         if (player.isPlaying) player.pause() else player.play()
     }
 
+    // ---- multi-episode playlist ---------------------------------------------
+
+    /** True when there is another episode after the current one. */
+    private fun hasNextEpisode(): Boolean =
+        playlistUrls.size > 1 && playlistIndex < playlistUrls.size - 1
+
+    /** Switch to the next episode (returns false when this was the last). */
+    private fun playNext(): Boolean {
+        if (!hasNextEpisode()) return false
+        switchTo(playlistIndex + 1)
+        return true
+    }
+
+    /** Switch to the previous episode (no-op when already the first). */
+    private fun playPrevious() {
+        if (playlistUrls.size > 1 && playlistIndex > 0) switchTo(playlistIndex - 1)
+    }
+
+    /**
+     * Jump to playlist[index]: fresh bookkeeping (title, per-file resume),
+     * reset the recovery ladder and play. Only called with a valid index.
+     */
+    private fun switchTo(index: Int) {
+        if (index < 0 || index >= playlistUrls.size) return
+        saveProgress()               // persist the OUTGOING episode's position
+        playlistIndex = index
+        videoUrl = playlistUrls[index]
+        val t = playlistTitles.getOrNull(index) ?: videoUrl.substringAfterLast('/')
+        title = t
+        progressSaved = false
+        recoverAttempt = 0
+        exactPositionMs = 0L
+        resumeMs = 0L
+        updateEpisodeButtons()
+        showTransientOverlay("Episode ${index + 1}/${playlistUrls.size}")
+        val startMs = runCatching { Library.getResume(videoUrl) }.getOrDefault(0L)
+        play(videoUrl, startMs)
+    }
+
+    /**
+     * Prev/Next OSD buttons: dim + focus-skip when the move is impossible
+     * (first episode, last episode, single-file playlist) so D-pad focus is
+     * never trapped on a dead control.
+     */
+    private fun updateEpisodeButtons() {
+        val multi = playlistUrls.size > 1
+        val hasPrev = multi && playlistIndex > 0
+        val hasNext = multi && playlistIndex < playlistUrls.size - 1
+        for (pair in listOf(btnPrev to hasPrev, btnNext to hasNext)) {
+            val (b, enabled) = pair
+            b.alpha = if (enabled) 1f else 0.35f
+            b.isFocusable = enabled
+            b.isEnabled = enabled
+        }
+    }
+
     /**
      * Silent 10s seek: clamps between 0 and media duration, shows only the
      * small auto-fading seek badge. NEVER touches the OSD footer taskbar —
@@ -527,7 +645,8 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun osdHasFocus(): Boolean =
-        listOf<View>(btnPlay, btnAspect, btnTracks, findViewById(R.id.btnRew), findViewById(R.id.btnFwd), seekBar)
+        listOf<View>(btnPlay, btnPrev, btnNext, btnAspect, btnTracks,
+            findViewById(R.id.btnRew), findViewById(R.id.btnFwd), seekBar)
             .any { it.hasFocus() }
 
     private fun showOsd() {
@@ -574,6 +693,13 @@ class PlayerActivity : AppCompatActivity() {
             // Media keys have no focus role — always seek, never open the OSD.
             KeyEvent.KEYCODE_MEDIA_REWIND -> { seekBy(-SEEK_MS); true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { seekBy(SEEK_MS); true }
+            // Episode switching on remotes with chapter/track keys.
+            KeyEvent.KEYCODE_MEDIA_NEXT -> { playNext(); true }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { playPrevious(); true }
+            // MENU toggles the OSD: some TV boxes have a flaky OK/ENTER key.
+            KeyEvent.KEYCODE_MENU -> {
+                if (osdShown) hideOsd() else showOsd(); true
+            }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (osdShown) super.onKeyDown(keyCode, event) else { showOsd(); true }
             }
