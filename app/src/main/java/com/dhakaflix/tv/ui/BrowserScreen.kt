@@ -43,7 +43,18 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
     interface Host {
         fun openDirectory(url: String)
         fun openParent(url: String)
-        fun playVideo(videoUrl: String, folderUrl: String, title: String)
+
+        /**
+         * Play a video. playlistUrls/playlistTitles carry the FULL natural-order
+         * playlist of the open folder and [index] the file actually clicked, so
+         * multi-episode folders auto-advance when an episode ends.
+         */
+        fun playVideo(
+            videoUrl: String, folderUrl: String, title: String,
+            playlistUrls: List<String> = emptyList(),
+            playlistTitles: List<String> = emptyList(),
+            index: Int = 0
+        )
         fun refresh()
         fun notifyFocusRestored()
         fun openSettings()
@@ -85,7 +96,9 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
     private var gridMode = false
     /** true when the open folder contains playable video files (detail mode). */
     private var detailMode = false
-    private val posterLoader = PosterLoader(context)
+    /** Inherited poster of the CURRENT folder (from its parent series folder). */
+    private var currentInherited: String? = null
+    private val posterLoader = PosterLoader()
     private val gridAdapter = MediaCardAdapter(context, posterLoader)
     private val clickScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var resolving = false
@@ -96,7 +109,6 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         breadcrumb.setTextColor(Color.parseColor(Ui.TEXT_DIM))
         breadcrumb.maxLines = 1
         breadcrumb.ellipsize = null
-
         fun toolBtn(text: String): TextView = TextView(context).apply {
             this.text = text
             textSize = 17f
@@ -136,7 +148,7 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
 
         // unified pill styling for the whole toolbar — the exact same look as
         // backBtn (toolBtn): dark pill rest, crimson D-pad focus ring, 1.05x
-        // scale. Without this, Sort/Search/Favorites/Refresh/Settings were
+        // focus scale. Without this, Sort/Search/Favorites/Refresh/Settings were
         // plain unstyled TextViews the D-pad could not even reach.
         for (b in listOf(sortBtn, filterBtn, favBtn, refreshBtn, settingsBtn)) {
             b.textSize = 17f
@@ -226,8 +238,7 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         //   1) top navigation row (Back + breadcrumb + Settings)
         //   2) action toolbar row (Sort/Search/Favorites/Refresh/Clear Cache)
         //   3) expandable search row (hidden until Search is clicked)
-        //   4) MovieLinkBD detail header (only when the folder has videos)
-        //   5) the 5-column grid, height 0dp + weight 1 → never covers the header
+        //   4) the 5-column grid, height 0dp + weight 1 → never covers the header
         val headerColumn = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(Ui.dpI(context, 16), Ui.dpI(context, 16), Ui.dpI(context, 16), 0)
@@ -283,6 +294,13 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
             try {
                 val pos = gridAdapter.indexOfUrl(url)
                 if (pos >= 0) gridAdapter.notifyItemChanged(pos)
+                // the CURRENT folder's own poster just resolved (it was still
+                // in flight when the page opened): push it down to its
+                // children now so season/episode cards inherit it
+                if (url == listing.url) {
+                    applyChildInheritance()
+                    prefetchChildPosters()
+                }
             } catch (_: Throwable) {
             }
         }
@@ -400,10 +418,25 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
     }
 
     private fun playFirstVideo() {
-        val videos = Parsers.videosIn(listing.entries)
+        val videos = Parsers.videoPlaylist(listing.entries)
         if (videos.isNotEmpty()) {
-            host?.playVideo(videos[0].url, listing.url, videos[0].name)
+            host?.playVideo(videos[0].url, listing.url, videos[0].name,
+                videos.map { it.url }, videos.map { it.name }, 0)
         }
+    }
+
+    /** Full natural-order playlist of the open folder (URLs + titles). */
+    private fun currentPlaylist(): Pair<List<String>, List<String>> {
+        val videos = Parsers.videoPlaylist(listing.entries)
+        return videos.map { it.url } to videos.map { it.name }
+    }
+
+    /** Launch [entryUrl] with the whole folder as its playlist. */
+    private fun playWithPlaylist(entryUrl: String, title: String) {
+        val (urls, titles) = currentPlaylist()
+        val idx = urls.indexOf(entryUrl).let { if (it >= 0) it else 0 }
+        host?.playVideo(entryUrl, listing.url.ifEmpty { entryUrl.substringBeforeLast('/') }, title,
+            urls, titles, idx)
     }
 
     private fun metaPill(text: String): TextView = TextView(context).apply {
@@ -455,11 +488,14 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         }
         styleFavButton(Library.isFavorite(l.url))
         detailPlay.text = if (videos.size == 1) "▶  Play Now" else "▶  Play First"
-        // poster: fetch the folder's direct artwork
+        // poster: this folder's direct artwork, else the inherited
+        // parent-series poster (season/episode folders without their own
+        // .jpg/.png still show the series artwork)
         detailPoster.setImageDrawable(null)
+        posterLoader.setInherited(l.url, currentInherited)
         posterLoader.load(l.url, detailPoster, null)
-        // stream rows
-        streamAdapter.rows = videos.map { v ->
+        // stream rows (natural episode order so the playlist matches the UI)
+        streamAdapter.rows = Parsers.videoPlaylist(l.entries).map { v ->
             val ext = v.name.substringAfterLast('.', "").uppercase(Locale.US)
             StreamRow(v, v.name, humanize(v.sizeBytes), ext.ifEmpty { "FILE" })
         }
@@ -536,7 +572,7 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 leftMargin = Ui.dpI(context, 10)
             })
-            row.setOnClickListener { host?.playVideo(r.entry.url, listing.url, r.label) }
+            row.setOnClickListener { playWithPlaylist(r.entry.url, r.label) }
         }
     }
 
@@ -554,7 +590,7 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         val entry = listing.entries.firstOrNull { it.url == item.url }
         when {
             entry != null && entry.kind == EntryKind.FILE && Parsers.isVideo(entry.name) ->
-                host?.playVideo(entry.url, listing.url.ifEmpty { item.url.substringBeforeLast('/') }, item.title)
+                playWithPlaylist(entry.url, item.title)
             entry != null && entry.kind == EntryKind.FILE -> {
                 try {
                     android.widget.Toast.makeText(context, "Not a playable video file",
@@ -590,12 +626,15 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
                 while (depth < 3) {
                     val l = Repo.loadListing(url)
                     opened = url
-                    val videos = Parsers.videosIn(l.entries)
+                    val videos = Parsers.videoPlaylist(l.entries)
                     when {
                         videos.size == 1 -> {
                             status.visibility = GONE
                             resolving = false
-                            host?.playVideo(videos[0].url, url, title)
+                            // single playable file: play it WITH its folder
+                            // playlist (of one) so the stack stays consistent
+                            host?.playVideo(videos[0].url, url, title,
+                                videos.map { it.url }, videos.map { it.name }, 0)
                             return@launch
                         }
                         videos.size > 1 -> break          // multi-video folder: show its files
@@ -608,6 +647,10 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
                         else -> break                     // nothing playable inside
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                status.visibility = GONE
+                resolving = false
+                return@launch          // screen destroyed mid-drill: nothing to update
             } catch (_: Throwable) {
                 opened = item.url   // network / parse failure: back to the clicked folder
             }
@@ -656,6 +699,12 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
             hideFilterRow()
             return true
         }
+        // MENU opens Settings — same as the ⚙ pill (some boxes lack a working
+        // pointer for the top-right pill)
+        if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_MENU) {
+            host?.openSettings()
+            return true
+        }
         return super.dispatchKeyEvent(event)
     }
 
@@ -671,12 +720,16 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
             .joinToString("  ›  ") { com.dhakaflix.tv.data.Parsers.decodePercent(it) }
     }
 
-    fun setListing(l: Listing, breadcrumbText: String) {
+    fun setListing(l: Listing, breadcrumbText: String, inheritedPoster: String? = null) {
         // folder switch: drop every pending poster request first so the old
         // folder's jobs can't clog the 4-way pool on 1 GB-RAM TV boxes
         posterLoader.cancelPending()
         listing = l
         breadcrumb.text = breadcrumbText
+        currentInherited = inheritedPoster
+        // register the inherited parent-series poster BEFORE any prefetch so
+        // this folder (and its children) can fall back to it
+        posterLoader.setInherited(l.url, inheritedPoster)
         layoutModeFor(l)
         updateDetailPanel(l, breadcrumbText)
         refilter()
@@ -684,13 +737,40 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
         // no manual Refresh needed; the bounded pool + cache do the rest
         if (gridMode) {
             try {
-                posterLoader.prefetchAll(
-                    visibleEntries().filter { it.kind == EntryKind.FOLDER }.map { it.url })
+                applyChildInheritance()
+                prefetchChildPosters()
             } catch (_: Throwable) {
             }
         }
         recyclerPostFocus(pendingFocusPos ?: firstFocusIndex())
         pendingFocusPos = null
+    }
+
+    /**
+     * The poster the CURRENT folder's children should inherit: the current
+     * folder's own resolved artwork, else the poster IT inherited (so a
+     * series poster cascades down season -> episode levels).
+     */
+    fun currentFolderPoster(): String? = posterLoader.posterFor(listing.url) ?: currentInherited
+
+    /** Register the current folder's effective poster as its children's
+     *  inherited fallback (season/episode folders without direct artwork). */
+    private fun applyChildInheritance() {
+        val p = currentFolderPoster() ?: return
+        try {
+            for (e in visibleEntries().filter { it.kind == EntryKind.FOLDER }) {
+                posterLoader.setInherited(e.url, p)
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun prefetchChildPosters() {
+        try {
+            posterLoader.prefetchAll(
+                visibleEntries().filter { it.kind == EntryKind.FOLDER }.map { it.url })
+        } catch (_: Throwable) {
+        }
     }
 
     private fun layoutModeFor(l: Listing) {
@@ -733,7 +813,7 @@ class BrowserScreen(context: Context) : FrameLayout(context) {
     /** Map the visible entries onto the unified CardItem grid model.
      *  Strict raw-name rule: the card title is the EXACT name text scraped from
      *  the directory listing link (already URL-decoded by the parser) — years,
-     *  quality tags etc. are shown as-is in the badge line, never stripped
+     *  quality tags etc. are shown as-is in the gold badge line, never stripped
      *  from the title. */
     private fun rebuildItems() {
         gridAdapter.items = visibleEntries().map { e ->
